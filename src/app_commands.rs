@@ -22,7 +22,7 @@
 //! response (see [`Invoker`]).
 
 use crate::invoke::Invoker;
-use crate::{chat, poll_config, quote, xkcd};
+use crate::{chat, quote, xkcd};
 use serenity::all::{
     ActionRowComponent, ChannelId, Command, CommandDataOptionValue, CommandInteraction,
     CommandOptionType, CommandType, Context, CreateActionRow, CreateCommand, CreateCommandOption,
@@ -39,6 +39,11 @@ const FIND_XKCD: &str = "Find xkcd";
 const RECAP_USER: &str = "Recap";
 const XKCD: &str = "xkcd";
 const RECAP: &str = "recap";
+
+/// Commands this module used to register and no longer does. Registration is an
+/// upsert, so a dropped command would linger in Discord's menus; [`register`]
+/// deletes these. (`poll-config` moved to the web UI in `worker/`.)
+const RETIRED: &[&str] = &["poll-config"];
 
 /// Modal custom-id prefix; the rest is `<channel id>:<message id>` of the message
 /// to respond to.
@@ -73,7 +78,6 @@ fn definitions() -> Vec<CreateCommand> {
                 CreateCommandOption::new(CommandOptionType::User, "user", "Whose year to recap")
                     .required(true),
             ),
-        poll_config::definition(),
     ]
 }
 
@@ -90,15 +94,21 @@ pub async fn register(ctx: &Context) {
             println!("error registering application command: {e}");
         }
     }
+    match Command::get_global_commands(&ctx.http).await {
+        Ok(existing) => {
+            for cmd in existing.iter().filter(|c| RETIRED.contains(&c.name.as_str())) {
+                if let Err(e) = Command::delete_global_command(&ctx.http, cmd.id).await {
+                    println!("error deleting retired command /{}: {e}", cmd.name);
+                }
+            }
+        }
+        Err(e) => println!("error listing application commands: {e}"),
+    }
 }
 
 /// Handle `cmd` if it's one of the commands above. Returns `false` otherwise.
 pub async fn dispatch(ctx: &Context, cmd: &CommandInteraction) -> bool {
     let name = cmd.data.name.as_str();
-    if cmd.data.kind == CommandType::ChatInput && name == poll_config::COMMAND {
-        poll_config::open(ctx, cmd).await;
-        return true;
-    }
     let known = matches!(
         (cmd.data.kind, name),
         (

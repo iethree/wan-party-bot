@@ -1,0 +1,40 @@
+name: worker
+
+# Deploy the poll-options web UI (worker/) to Cloudflare. Needs the repo secrets
+# CLOUDFLARE_API_TOKEN (Workers Scripts + D1 edit) and CLOUDFLARE_ACCOUNT_ID.
+on:
+  push:
+    branches:
+      - master
+    paths:
+      - "worker/**"
+      - "data/emoji.json"
+      - ".github/workflows/worker.yml"
+
+concurrency:
+  group: worker
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy worker
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: worker
+          preCommands: npx wrangler d1 migrations apply wan-party-polls --remote
+          command: deploy

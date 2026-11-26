@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WAN Party poll</title>
+<style>
+  :root {
+    --bg: #1e1f22; --panel: #2b2d31; --card: #383a40; --card-hover: #404249;
+    --text: #f2f3f5; --muted: #b5bac1; --accent: #5865f2; --danger: #da373c; --ok: #23a55a;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 16px 20px 0; }
+  h1 { margin: 0 0 4px; font-size: 20px; }
+  header p { margin: 0; color: var(--muted); }
+  form.add { display: flex; gap: 8px; flex-wrap: wrap; padding: 16px 20px; }
+  input { background: var(--bg); color: var(--text); border: 1px solid #4e5058; border-radius: 6px; padding: 8px 10px; font: inherit; }
+  input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .add input[name=name] { flex: 1 1 220px; }
+  .add input[name=emoji], dialog input[name=emoji] { width: 160px; }
+  button { font: inherit; border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer; background: var(--card-hover); color: var(--text); }
+  button.primary { background: var(--accent); }
+  button.danger { background: var(--danger); }
+  button:disabled { opacity: .5; cursor: default; }
+  main { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 0 20px 24px; align-items: start; }
+  @media (max-width: 720px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border-radius: 10px; padding: 12px; }
+  section h2 { margin: 0 0 10px; font-size: 15px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  section.full h2 .count { color: var(--danger); }
+  .filter { width: 100%; margin-bottom: 10px; }
+  ol, ul { list-style: none; margin: 0; padding: 0; min-height: 56px; border-radius: 8px; }
+  ol { counter-reset: n; }
+  .card { display: flex; align-items: center; gap: 10px; background: var(--card); border-radius: 8px; padding: 8px 8px 8px 10px; margin-bottom: 6px; user-select: none; -webkit-user-select: none; cursor: grab; }
+  .card:hover { background: var(--card-hover); }
+  ol .card::before { counter-increment: n; content: counter(n); color: var(--muted); width: 1.4em; text-align: right; font-variant-numeric: tabular-nums; }
+  /* On touch screens drags start from the grip only, so the page still scrolls. */
+  .grip { color: var(--muted); letter-spacing: -2px; touch-action: none; padding: 6px 4px; margin: -6px -4px; }
+  .emoji { min-width: 24px; max-width: 96px; text-align: center; font-size: 20px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .emoji img { width: 22px; height: 22px; vertical-align: middle; }
+  .emoji .missing { font-size: 12px; color: var(--muted); background: var(--bg); border-radius: 4px; padding: 2px 4px; }
+  .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .card button { padding: 4px 8px; background: transparent; color: var(--muted); }
+  .card button:hover { background: var(--bg); color: var(--text); }
+  .placeholder { height: 44px; border: 2px dashed var(--accent); border-radius: 8px; margin-bottom: 6px; }
+  .dragging { position: fixed; z-index: 10; pointer-events: none; box-shadow: 0 8px 24px #000a; opacity: .95; cursor: grabbing; }
+  .drop-refused { outline: 2px solid var(--danger); }
+  .empty { color: var(--muted); padding: 14px; text-align: center; }
+  #toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--danger); padding: 10px 16px; border-radius: 8px; display: none; max-width: 90vw; }
+  #toast.ok { background: var(--ok); }
+  dialog { background: var(--panel); color: var(--text); border: 0; border-radius: 10px; padding: 20px; width: min(420px, 92vw); }
+  dialog::backdrop { background: #000a; }
+  dialog label { display: block; margin-bottom: 12px; color: var(--muted); }
+  dialog label input { display: block; width: 100%; margin-top: 4px; }
+  dialog .row { display: flex; gap: 8px; justify-content: flex-end; }
+  dialog .row .danger { margin-right: auto; }
+  .hint { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎮 Weekly games poll</h1>
+  <p>Drag games between the poll and the backlog, or up and down to reorder the poll. Changes save as you go.</p>
+</header>
+
+<form class="add" id="add" autocomplete="off">
+  <input name="name" placeholder="Add a game" required maxlength="55">
+  <input name="emoji" placeholder="Emoji, :shortcode: or server emoji">
+  <button class="primary">Add</button>
+</form>
+
+<main>
+  <section id="poll-section">
+    <h2><span>In the poll</span> <span class="count" id="count"></span></h2>
+    <ol id="poll" data-zone="poll"></ol>
+  </section>
+  <section>
+    <h2><span>Backlog</span> <span id="backlog-count"></span></h2>
+    <input class="filter" id="filter" type="search" placeholder="Filter the backlog">
+    <ul id="backlog" data-zone="backlog"></ul>
+  </section>
+</main>
+
+<dialog id="edit">
+  <form method="dialog" id="edit-form" autocomplete="off">
+    <label>Name <input name="name" required maxlength="55"></label>
+    <label>Emoji <input name="emoji" placeholder="Emoji, :shortcode: or server emoji"></label>
+    <p class="hint">Unicode emoji, a :shortcode: like :dragon:, a server emoji's name, or empty for none.</p>
+    <div class="row">
+      <button type="button" class="danger" id="delete">Delete</button>
+      <button type="button" id="cancel">Cancel</button>
+      <button class="primary" value="save">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status"></div>
+
+<script>
+"use strict";
+let state = { active: [], backlog: [], customEmoji: [], maxActive: 10, maxNameChars: 55 };
+let busy = false;
+
+const $ = (id) => document.getElementById(id);
+const pollList = $("poll"), backlogList = $("backlog");
+
+function toast(message, ok) {
+  const t = $("toast");
+  t.textContent = message;
+  t.className = ok ? "ok" : "";
+  t.style.display = "block";
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => (t.style.display = "none"), ok ? 2000 : 5000);
+}
+
+async function api(method, path, body) {
+  const init = { method, headers: {} };
+  if (body !== undefined) {
+    init.headers["content-type"] = "application/json";
+    init.body = JSON.stringify(body);
+  }
+  const resp = await fetch(path, init);
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || "request failed (" + resp.status + ")");
+  return data;
+}
+
+// Run one change at a time; refresh from the server's answer, or reload on error.
+async function change(method, path, body, okMessage) {
+  busy = true;
+  try {
+    const data = await api(method, path, body);
+    state = data;
+    render();
+    if (okMessage) toast(okMessage, true);
+    return data;
+  } catch (e) {
+    toast(e.message);
+    await load();
+    throw e;
+  } finally {
+    busy = false;
+  }
+}
+
+async function load() {
+  try {
+    state = await api("GET", "/api/options");
+  } catch (e) {
+    toast(e.message);
+  }
+  render();
+}
+
+function emojiNode(emoji) {
+  const span = document.createElement("span");
+  span.className = "emoji";
+  if (!emoji) return span;
+  if (/[^\x00-\x7f]/.test(emoji)) {
+    span.textContent = emoji;
+    return span;
+  }
+  const custom = state.customEmoji.find((c) => c.name === emoji);
+  if (custom) {
+    const img = document.createElement("img");
+    img.src = "https://cdn.discordapp.com/emojis/" + custom.id + "." + (custom.animated ? "gif" : "webp") + "?size=48";
+    img.alt = img.title = ":" + emoji + ":";
+    span.append(img);
+  } else {
+    const m = document.createElement("span");
+    m.className = "missing";
+    m.textContent = ":" + emoji + ":";
+    m.title = "server emoji :" + emoji + ":";
+    span.append(m);
+  }
+  return span;
+}
+
+function card(game) {
+  const li = document.createElement("li");
+  li.className = "card";
+  li.dataset.id = game.id;
+  const grip = document.createElement("span");
+  grip.className = "grip";
+  grip.textContent = "⋮⋮";
+  grip.setAttribute("aria-hidden", "true");
+  const name = document.createElement("span");
+  name.className = "name";
+  name.textContent = game.name;
+
+  const move = document.createElement("button");
+  move.type = "button";
+  move.textContent = game.active ? "→" : "←";
+  move.title = game.active ? "Move to backlog" : "Add to poll";
+  move.addEventListener("click", () => {
+    const ids = state.active.map((g) => g.id);
+    if (game.active) setPoll(ids.filter((id) => id !== game.id));
+    else if (ids.length >= state.maxActive) toast("The poll is full (" + state.maxActive + "/" + state.maxActive + "); move a game to the backlog first");
+    else setPoll(ids.concat(game.id));
+  });
+
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.textContent = "✎";
+  edit.title = "Edit";
+  edit.addEventListener("click", () => openEdit(game));
+
+  li.append(grip, emojiNode(game.emoji), name, move, edit);
+  li.addEventListener("pointerdown", (e) => startDrag(e, li));
+  return li;
+}
+
+function render() {
+  const n = state.active.length;
+  $("count").textContent = n + "/" + state.maxActive;
+  $("poll-section").classList.toggle("full", n >= state.maxActive);
+  pollList.replaceChildren(...state.active.map(card));
+  if (!n) pollList.innerHTML = '<li class="empty">Drag games here</li>';
+
+  const q = $("filter").value.trim().toLowerCase();
+  const shown = state.backlog.filter((g) => !q || g.name.toLowerCase().includes(q));
+  $("backlog-count").textContent = q ? shown.length + " of " + state.backlog.length : String(state.backlog.length);
+  backlogList.replaceChildren(...shown.map(card));
+  if (!shown.length) backlogList.innerHTML = '<li class="empty">' + (q ? "No matches" : "Nothing in the backlog") + "</li>";
+}
+
+function setPoll(ids) {
+  // Show the new order straight away; the server's answer replaces it.
+  const byId = new Map(state.active.concat(state.backlog).map((g) => [g.id, g]));
+  const inPoll = new Set(ids);
+  state.active = ids.map((id) => Object.assign({}, byId.get(id), { active: true }));
+  state.backlog = state.active.length === byId.size ? [] : [...byId.values()]
+    .filter((g) => !inPoll.has(g.id))
+    .map((g) => Object.assign({}, g, { active: false }))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
+  render();
+  return change("PUT", "/api/poll", { ids }).catch(() => {});
+}
+
+// ---- drag and drop (pointer events, so mouse, pen and touch all work) ----
+
+let drag = null;
+
+function startDrag(e, li) {
+  if (busy || e.button !== 0 || e.target.closest("button")) return;
+  if (e.pointerType === "touch" && !e.target.closest(".grip")) return;
+  drag = { li, id: Number(li.dataset.id), fromPoll: li.parentElement === pollList, startX: e.clientX, startY: e.clientY, started: false, pointerId: e.pointerId };
+  li.setPointerCapture(e.pointerId);
+  li.addEventListener("pointermove", onMove);
+  li.addEventListener("pointerup", onUp);
+  li.addEventListener("pointercancel", onCancel);
+}
+
+function begin() {
+  const { li } = drag;
+  const rect = li.getBoundingClientRect();
+  drag.offsetX = drag.startX - rect.left;
+  drag.offsetY = drag.startY - rect.top;
+  drag.placeholder = document.createElement("li");
+  drag.placeholder.className = "placeholder";
+  drag.placeholder.style.height = rect.height + "px";
+  li.after(drag.placeholder);
+  li.classList.add("dragging");
+  li.style.width = rect.width + "px";
+  drag.started = true;
+}
+
+function zoneAt(x, y) {
+  for (const list of [pollList, backlogList]) {
+    const r = list.closest("section").getBoundingClientRect();
+    if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return list;
+  }
+  return null;
+}
+
+function onMove(e) {
+  if (!drag) return;
+  if (!drag.started) {
+    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < 5) return;
+    begin();
+  }
+  drag.li.style.left = e.clientX - drag.offsetX + "px";
+  drag.li.style.top = e.clientY - drag.offsetY + "px";
+
+  const zone = zoneAt(e.clientX, e.clientY);
+  pollList.classList.remove("drop-refused");
+  if (!zone) return;
+  zone.querySelector(".empty")?.remove();
+  const full = zone === pollList && !drag.fromPoll && state.active.length >= state.maxActive;
+  if (full) pollList.classList.add("drop-refused");
+
+  // Put the placeholder before the first card whose middle is below the pointer.
+  // The backlog is kept sorted by name, so only the poll's order matters.
+  const cards = [...zone.querySelectorAll(".card:not(.dragging)")];
+  const before = cards.find((c) => {
+    const r = c.getBoundingClientRect();
+    return e.clientY < r.top + r.height / 2;
+  });
+  if (before) before.before(drag.placeholder);
+  else zone.append(drag.placeholder);
+
+  // Scroll the page when dragging near the edges.
+  if (e.clientY < 40) window.scrollBy(0, -12);
+  else if (e.clientY > window.innerHeight - 40) window.scrollBy(0, 12);
+}
+
+function cleanup() {
+  const { li } = drag;
+  li.removeEventListener("pointermove", onMove);
+  li.removeEventListener("pointerup", onUp);
+  li.removeEventListener("pointercancel", onCancel);
+  if (li.hasPointerCapture(drag.pointerId)) li.releasePointerCapture(drag.pointerId);
+  pollList.classList.remove("drop-refused");
+}
+
+function onCancel() {
+  if (!drag) return;
+  cleanup();
+  drag = null;
+  render();
+}
+
+function onUp() {
+  if (!drag) return;
+  cleanup();
+  const d = drag;
+  drag = null;
+  if (!d.started) return;
+
+  const zone = d.placeholder.parentElement;
+  if (zone !== pollList && zone !== backlogList) return render();
+  if (zone === pollList && !d.fromPoll && state.active.length >= state.maxActive) {
+    toast("The poll is full (" + state.maxActive + "/" + state.maxActive + "); move a game to the backlog first");
+    return render();
+  }
+  let ids;
+  if (zone === pollList) {
+    d.placeholder.replaceWith(d.li);
+    ids = [...pollList.querySelectorAll(".card")].map((c) => Number(c.dataset.id));
+  } else {
+    if (!d.fromPoll) return render(); // backlog → backlog: nothing to do
+    ids = state.active.map((g) => g.id).filter((id) => id !== d.id);
+  }
+  const unchanged = ids.length === state.active.length && ids.every((id, i) => id === state.active[i].id);
+  if (unchanged) return render();
+  setPoll(ids);
+}
+
+// ---- add / edit / delete ----
+
+$("add").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const form = e.target;
+  const name = form.name.value.trim();
+  try {
+    const data = await change("POST", "/api/options", { name, emoji: form.emoji.value });
+    form.reset();
+    toast("Added " + name + (data.created.active ? " to the poll" : " to the backlog (the poll is full)"), true);
+  } catch {}
+});
+
+let editing = null;
+const dialog = $("edit"), editForm = $("edit-form");
+
+function openEdit(game) {
+  const emojiInput = game.emoji && !/[^\x00-\x7f]/.test(game.emoji) ? ":" + game.emoji + ":" : game.emoji;
+  editing = Object.assign({ emojiInput }, game);
+  editForm.name.value = game.name;
+  editForm.emoji.value = emojiInput;
+  dialog.showModal();
+}
+
+editForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  try {
+    const body = { name: editForm.name.value };
+    if (editForm.emoji.value !== editing.emojiInput) body.emoji = editForm.emoji.value;
+    await change("PATCH", "/api/options/" + editing.id, body, "Saved");
+    dialog.close();
+  } catch {}
+});
+$("cancel").addEventListener("click", () => dialog.close());
+$("delete").addEventListener("click", async () => {
+  if (!confirm("Delete " + editing.name + "? This can't be undone.")) return;
+  try {
+    await change("DELETE", "/api/options/" + editing.id, undefined, "Deleted " + editing.name);
+    dialog.close();
+  } catch {}
+});
+
+$("filter").addEventListener("input", render);
+load();
+</script>
+</body>
+</html>

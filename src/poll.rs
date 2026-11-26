@@ -1,8 +1,12 @@
 //! Port of `poll.py` — the weekly games poll and the `hours_left` schedule math.
-//! `poll()` is run by `/game_poll`, the "Post poll now" button in `/poll-config`,
-//! and the `trigger_poll` binary.
+//! `poll()` is run by `/game_poll` and the `trigger_poll` binary.
+//!
+//! The games live in the poll-options web UI (a Cloudflare Worker, see
+//! `worker/`). `poll()` fetches the games currently in the poll from its API.
 
 use chrono::Datelike;
+use once_cell::sync::Lazy;
+use serde::Deserialize;
 use serenity::all::{
     Channel, ChannelId, Context, CreateMessage, CreatePoll, CreatePollAnswer, EmojiId,
     PollMediaEmoji,
@@ -16,62 +20,52 @@ pub const SCHEDULE_CHANNEL_ID: u64 = 491257084650717195;
 /// Only this many options are added to the poll.
 pub const MAX_OPTIONS: usize = 10;
 
-/// The options the `poll_options` table is seeded with on first run. After that
-/// the table is the source of truth; edit it with `/poll-config`.
-pub const OPTIONS: [(&str, &str); 48] = [
-    ("Warhammer 40k Darktide", "🔨"),
-    ("Mythforce", "🛡️"),
-    ("Dune: Spice Wars", "🌵"),
-    ("Deep Rock Galactic", "dwarf"),
-    ("Jump Space", "🚀"),
-    ("Gunfire Reborn", "🇨🇳"),
-    ("Valheim", "⛺"),
-    ("RV There Yet?", "🚬"),
-    ("Splitgate", "splitgate"),
-    ("Something else", "❓"),
-    // library below 👇
-    ("Helldivers 2", "helldivers"),
-    ("Warhammer Vermintide 2", "🐀"),
-    ("Marvel Rivals", "🦸"),
-    ("Garfield Kart", "😾"),
-    ("Age of Empires 2", "🏰"),
-    ("Peak", "⛰️"),
-    ("Halo 2", "halo2"),
-    ("Abiotic Factor", "🧑‍🔬"),
-    ("Phasmophobia", "👻"),
-    ("Sea of Thieves", "sea_of_thieves"),
-    ("Arc Raiders", "🌈"),
-    ("Project Zomboid", "🧟"),
-    ("Left 4 Dead 2", "🧟‍♀️"),
-    ("Lethal Company", "🏢"),
-    ("Mario Kart World", "mariokart"),
-    ("Rematch", "⚽"),
-    ("Fortnite", "fortnite"),
-    ("Titanfall 2", "🤖"),
-    ("Tiny Tina's Wonderlands", "🤪"),
-    ("Rocket League", "rocket_league"),
-    ("Risk of Rain 2", "🌧️"),
-    ("Overwatch 2", "overwatch"),
-    ("Void Crew", "🚀"),
-    ("Killer Queen Black", "killerqueen"),
-    ("MageQuit", "🧙"),
-    ("LOTR: Return to Moria", "⛏️"),
-    ("Counter Strike 2", "🔫"),
-    ("Streets of Rogue", "🛣️"),
-    ("Fall Guys", "fallguys"),
-    ("Diablo 3", "😈"),
-    ("Elite Dangerous", "elite"),
-    ("Rounds", "🔴"),
-    ("Core Keeper", "🔵"),
-    ("Super Smash Bros Ultimate", "🥊"),
-    ("MarioKart 8 Deluxe", "🏎️"),
-    ("Starcraft 2", "starcraft"),
-    ("Among Us", "amongus"),
-    ("Helldivers 1", "🪂"),
-];
+/// One game in the poll, as served by the web UI's `GET /api/poll`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct PollOption {
+    pub name: String,
+    /// A unicode emoji, a server custom-emoji name, or empty for none.
+    #[serde(default)]
+    pub emoji: String,
+}
+
+#[derive(Deserialize)]
+struct PollResponse {
+    options: Vec<PollOption>,
+}
+
+static HTTP: Lazy<reqwest::Client> = Lazy::new(|| {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+});
+
+/// The games in the poll, in order, from the web UI's API.
+///
+/// `POLL_API_URL` is the Worker's base URL (e.g.
+/// `https://wan-party-polls.example.workers.dev`); `POLL_API_TOKEN` is its
+/// `BOT_API_TOKEN` secret.
+pub async fn fetch_options() -> Result<Vec<PollOption>, String> {
+    let base = std::env::var("POLL_API_URL")
+        .map_err(|_| "POLL_API_URL isn't set, so I can't find the poll's games".to_string())?;
+    let token = std::env::var("POLL_API_TOKEN").unwrap_or_default();
+    let url = format!("{}/api/poll", base.trim_end_matches('/'));
+    let resp = HTTP
+        .get(&url)
+        .bearer_auth(token)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("couldn't fetch poll options: {e}"))?;
+    resp.json::<PollResponse>()
+        .await
+        .map(|r| r.options)
+        .map_err(|e| format!("couldn't read poll options: {e}"))
+}
 
 /// `emoji.is_emoji(name)` proxy: every unicode emoji is non-ASCII and every
-/// custom-emoji name is ASCII (`/poll-config` only stores those two forms).
+/// custom-emoji name is ASCII (the web UI only stores those two forms).
 pub fn is_emoji(name: &str) -> bool {
     !name.is_ascii()
 }
@@ -112,14 +106,12 @@ fn poll_emoji(map: &Option<HashMap<String, EmojiId>>, name: &str) -> Option<Poll
     }
 }
 
-/// `poll(hours=50)`. Posts the active games from the `poll_options` table (see
-/// [`crate::poll_options`]; edited with `/poll-config`).
+/// `poll(hours=50)`. Posts the games currently in the poll (see
+/// [`fetch_options`]; edited in the web UI).
 pub async fn poll(ctx: &Context, hours: i64) -> Result<(), String> {
     println!("sending weekly games poll:  {hours}  hours");
 
-    let options = crate::poll_options::connect()
-        .and_then(|c| crate::poll_options::active(&c))
-        .map_err(|e| format!("couldn't read poll options: {e}"))?;
+    let options = fetch_options().await?;
     if options.is_empty() {
         return Err("the poll has no games in it".to_string());
     }

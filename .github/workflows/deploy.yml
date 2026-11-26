@@ -8,6 +8,10 @@ on:
   push:
     branches:
       - master
+    # The web UI deploys separately (worker.yml); no need to restart the bot.
+    paths-ignore:
+      - "worker/**"
+      - ".github/workflows/worker.yml"
 
 # Two quick pushes shouldn't race each other's uploads.
 concurrency:

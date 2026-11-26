@@ -1,0 +1,19 @@
+# Poll-options web UI for the weekly games poll. See ../readme.md ("Weekly games
+# poll") for setup.
+name = "wan-party-polls"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "wan-party-polls"
+# `npx wrangler d1 create wan-party-polls` prints this id.
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+# Secrets (`npx wrangler secret put <NAME>`):
+#   ADMIN_PASSWORD  password for the web UI (HTTP basic auth, any username)
+#   BOT_API_TOKEN   bearer token the bot uses to read GET /api/poll
+# Optional, to validate and show the server's custom emoji:
+#   DISCORD_TOKEN   the bot's token
+#   GUILD_ID        the server's id
